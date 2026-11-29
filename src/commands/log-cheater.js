@@ -10,12 +10,16 @@ const { readRecords, writeRecords } = require('../store');
 
 const REPORT_CHANNEL_ID = '1576649245770121578';
 const REVIEWER_USER_ID = '1256992368477864029';
-const USER_ID_PATTERN = /^(?:<@!?(\d{17,20})>|(\d{17,20}))$/;
+const USER_ID_PATTERN = /^(?:<@!? (\d{17,20})>|(\d{17,20}))$/;
 const DM_BUTTON_PREFIX = 'cheater-report-dm:';
 
 function cleanField(value, maxLength = 1000) {
   const text = String(value || '').trim();
   return (text || 'Not provided').slice(0, maxLength);
+}
+
+function copyableUserId(userId) {
+  return `\`${String(userId)}\``;
 }
 
 function reportEmbed(record, username) {
@@ -24,7 +28,7 @@ function reportEmbed(record, username) {
     .setColor(0xED4245)
     .addFields(
       { name: 'Reported user', value: `${cleanField(username, 200)} (<@${record.userId}>)`, inline: false },
-      { name: 'User ID', value: record.userId, inline: true },
+      { name: 'User ID', value: copyableUserId(record.userId), inline: true },
       { name: 'Alt status', value: record.altStatus === 'alt' ? 'Alt (unverified)' : record.altStatus === 'not-alt' ? 'Not an alt (unverified)' : 'Unknown / not checked', inline: true },
       { name: 'Why they were reported', value: cleanField(record.cheating, 1000), inline: false },
       { name: 'Proof', value: cleanField(record.proof, 1000), inline: false },
@@ -168,7 +172,7 @@ module.exports = {
 
     const altLabel = altStatus === 'alt' ? ' (alt status: Alt)' : altStatus === 'not-alt' ? ' (alt status: Not an alt)' : '';
     await interaction.reply({
-      content: `Logged a report for user ID ${userId}${altLabel}.${reportSent ? ` It was posted in <#${REPORT_CHANNEL_ID}>.` : ' The report was saved, but I could not post it to the report channel; please notify a moderator.'}`,
+      content: `Logged a report for user ID ${copyableUserId(userId)}${altLabel}.${reportSent ? ` It was posted in <#${REPORT_CHANNEL_ID}>.` : ' The report was saved, but I could not post it to the report channel; please notify a moderator.'}`,
       ephemeral: true,
       allowedMentions: { parse: [] },
     });
