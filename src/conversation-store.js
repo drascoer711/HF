@@ -1,35 +1,66 @@
 'use strict';
 
-require('dotenv').config();
 const fs = require('node:fs');
 const path = require('node:path');
-const { REST, Routes } = require('discord.js');
 
-const token = process.env.DISCORD_TOKEN?.trim();
-const clientId = process.env.CLIENT_ID?.trim();
-const guildId = process.env.GUILD_ID?.trim() || null;
+// Lives in src/, so the repo root is one level up. On Render, set DATA_FILE to a
+// path on the persistent disk so reports and conversation memory survive deploys.
+const dataFile = process.env.DATA_FILE || path.join(__dirname, '..', 'cheaters.json');
+const memoryFile = path.join(path.dirname(dataFile), 'conversations.json');
+const MAX_CONTEXT_MESSAGES = 40;
 
-if (!token) throw new Error('DISCORD_TOKEN is required.');
-if (!clientId) throw new Error('CLIENT_ID is required (the Discord Application ID).');
+let cache = null;
 
-// Commands live in src/commands, next to this file.
-const commandDir = path.join(__dirname, 'commands');
-const body = fs.readdirSync(commandDir)
-  .filter(file => file.endsWith('.js'))
-  .map(file => require(path.join(commandDir, file)))
-  .filter(command => command?.data?.name && typeof command.execute === 'function')
-  .map(command => command.data.toJSON());
+function log(level, message, detail) {
+  const line = JSON.stringify({ time: new Date().toISOString(), level, scope: 'memory', message, detail: detail ? String(detail.message || detail) : undefined });
+  (level === 'error' ? console.error : console.log)(line);
+}
 
-const rest = new REST({ version: '10' }).setToken(token);
-const route = guildId
-  ? Routes.applicationGuildCommands(clientId, guildId)
-  : Routes.applicationCommands(clientId);
+function load() {
+  if (cache) return cache;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(memoryFile, 'utf8'));
+    cache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      cache = {};
+    } else {
+      // Keep the unreadable file for inspection rather than silently overwriting it.
+      const backup = `${memoryFile}.corrupt-${Date.now()}`;
+      try { fs.copyFileSync(memoryFile, backup); } catch { /* nothing to back up */ }
+      log('error', 'Conversation memory was unreadable; backed up and starting fresh.', error);
+      cache = {};
+    }
+  }
+  return cache;
+}
 
-rest.put(route, { body })
-  .then(() => {
-    console.log(`Deployed ${body.length} slash command(s) ${guildId ? `to guild ${guildId}` : 'globally'}.`);
-  })
-  .catch(error => {
-    console.error('Command deployment failed:', error);
-    process.exitCode = 1;
-  });
+function persist() {
+  fs.mkdirSync(path.dirname(memoryFile), { recursive: true });
+  const tempFile = `${memoryFile}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(cache), { mode: 0o600 });
+  fs.renameSync(tempFile, memoryFile);
+}
+
+function getMessages(key) {
+  const messages = load()[key];
+  return Array.isArray(messages) ? messages.slice() : [];
+}
+
+function appendExchange(key, userText, assistantText) {
+  const data = load();
+  const messages = Array.isArray(data[key]) ? data[key] : [];
+  const at = new Date().toISOString();
+  messages.push(
+    { role: 'user', content: userText, at },
+    { role: 'assistant', content: assistantText, at },
+  );
+  data[key] = messages.slice(-MAX_CONTEXT_MESSAGES);
+  try {
+    persist();
+  } catch (error) {
+    log('error', 'Failed to persist conversation memory.', error);
+  }
+}
+
+module.exports = { getMessages, appendExchange };
