@@ -3,7 +3,10 @@
   "version": "1.0.0",
   "description": "Discord bot for logging cheater reports.",
   "main": "src/index.js",
+  "private": true,
   "scripts": {
+    "check": "node scripts/check-layout.js",
+    "prestart": "node scripts/check-layout.js",
     "start": "node src/index.js",
     "deploy": "node src/deploy-commands.js"
   },
