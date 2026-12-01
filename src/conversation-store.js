@@ -1,44 +1,66 @@
+'use strict';
+
 const fs = require('node:fs');
 const path = require('node:path');
 
-// Keep bot conversation memory beside the cheater report file. On Render, set
-// DATA_FILE to a path on the attached persistent disk to preserve both files.
-const dataFile = process.env.DATA_FILE || path.join(__dirname, '..', '..', 'cheaters.json');
+// Lives in src/, so the repo root is one level up. On Render, set DATA_FILE to a
+// path on the persistent disk so reports and conversation memory survive deploys.
+const dataFile = process.env.DATA_FILE || path.join(__dirname, '..', 'cheaters.json');
 const memoryFile = path.join(path.dirname(dataFile), 'conversations.json');
 const MAX_CONTEXT_MESSAGES = 40;
 
-function readAll() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(memoryFile, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch (error) {
-    if (error.code !== 'ENOENT') console.error('Could not read conversation memory:', error);
-    return {};
-  }
+let cache = null;
+
+function log(level, message, detail) {
+  const line = JSON.stringify({ time: new Date().toISOString(), level, scope: 'memory', message, detail: detail ? String(detail.message || detail) : undefined });
+  (level === 'error' ? console.error : console.log)(line);
 }
 
-function writeAll(data) {
+function load() {
+  if (cache) return cache;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(memoryFile, 'utf8'));
+    cache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      cache = {};
+    } else {
+      // Keep the unreadable file for inspection rather than silently overwriting it.
+      const backup = `${memoryFile}.corrupt-${Date.now()}`;
+      try { fs.copyFileSync(memoryFile, backup); } catch { /* nothing to back up */ }
+      log('error', 'Conversation memory was unreadable; backed up and starting fresh.', error);
+      cache = {};
+    }
+  }
+  return cache;
+}
+
+function persist() {
   fs.mkdirSync(path.dirname(memoryFile), { recursive: true });
-  const tempFile = `${memoryFile}.${process.pid}.tmp`;
-  fs.writeFileSync(tempFile, JSON.stringify(data), { mode: 0o600 });
+  const tempFile = `${memoryFile}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(cache), { mode: 0o600 });
   fs.renameSync(tempFile, memoryFile);
 }
 
 function getMessages(key) {
-  const data = readAll();
-  return Array.isArray(data[key]) ? data[key] : [];
+  const messages = load()[key];
+  return Array.isArray(messages) ? messages.slice() : [];
 }
 
 function appendExchange(key, userText, assistantText) {
-  const data = readAll();
+  const data = load();
   const messages = Array.isArray(data[key]) ? data[key] : [];
+  const at = new Date().toISOString();
   messages.push(
-    { role: 'user', content: userText, at: new Date().toISOString() },
-    { role: 'assistant', content: assistantText, at: new Date().toISOString() },
+    { role: 'user', content: userText, at },
+    { role: 'assistant', content: assistantText, at },
   );
-  // Bound the file and model context while retaining recent conversation across restarts.
   data[key] = messages.slice(-MAX_CONTEXT_MESSAGES);
-  writeAll(data);
+  try {
+    persist();
+  } catch (error) {
+    log('error', 'Failed to persist conversation memory.', error);
+  }
 }
 
 module.exports = { getMessages, appendExchange };
