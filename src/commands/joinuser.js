@@ -1,4 +1,5 @@
 const { EmbedBuilder, SlashCommandBuilder } = require('discord.js');
+const { isModerator } = require('../report-model');
 
 const USER_ID = /^\d{1,20}$/;
 const GAME_ID = /^[\w-]{1,128}$/;
@@ -70,7 +71,7 @@ async function logError(interaction, error) {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('joinuser')
-    .setDescription('Create a Roblox link to the current game server of a user')
+    .setDescription('Moderators: create a join link to the current game server of a Roblox user')
     .addStringOption(option => option
       .setName('roblox-user')
       .setDescription('Roblox username or numeric user ID')
@@ -78,6 +79,24 @@ module.exports = {
       .setRequired(true)),
 
   async execute(interaction) {
+    if (!interaction.guildId || !isModerator(interaction)) {
+      return interaction.reply({
+        content: 'Join lookups are limited to members with the Manage Server permission.',
+        ephemeral: true,
+      });
+    }
+
+    // Audit trail: who looked up which Roblox input, before any network call is made.
+    console.log(JSON.stringify({
+      time: new Date().toISOString(),
+      level: 'info',
+      scope: 'audit',
+      action: 'joinuser',
+      actorId: interaction.user.id,
+      guildId: interaction.guildId,
+      input: String(interaction.options.getString('roblox-user', true)).slice(0, 40),
+    }));
+
     try {
       // Acknowledge immediately with a normal ephemeral response so the command
       // does not sit on Discord's loading indicator while Roblox is queried.
