@@ -8,6 +8,9 @@ const dataPath = process.env.DATA_FILE
   ? path.resolve(process.env.DATA_FILE)
   : path.join(__dirname, '..', 'cheaters.json');
 
+// Removed reports are appended here instead of being destroyed, so mistakes are recoverable.
+const archivePath = path.join(path.dirname(dataPath), 'removed-reports.jsonl');
+
 function log(level, message, detail) {
   const entry = { time: new Date().toISOString(), level, scope: 'store', message };
   if (detail !== undefined) entry.detail = detail instanceof Error ? (detail.message || String(detail)) : String(detail);
@@ -75,4 +78,16 @@ function updateRecords(mutator) {
   return next;
 }
 
-module.exports = { readRecords, writeRecords, updateRecords, dataPath };
+/**
+ * Appends removed records to the archive as JSON lines. Call this inside updateRecords:
+ * if it throws, the mutator fails before anything is written, so nothing is lost.
+ */
+function archiveRecords(records, meta = {}) {
+  if (!records.length) return;
+  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+  const archivedAt = new Date().toISOString();
+  const lines = records.map(record => JSON.stringify({ archivedAt, ...meta, record })).join('\n') + '\n';
+  fs.appendFileSync(archivePath, lines, { mode: 0o600 });
+}
+
+module.exports = { readRecords, writeRecords, updateRecords, archiveRecords, dataPath, archivePath };
