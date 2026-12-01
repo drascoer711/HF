@@ -14,7 +14,6 @@ const {
   REST,
   Routes,
 } = require('discord.js');
-const { readRecords } = require('./store');
 const { createAiChat } = require('./ai-chat');
 
 // ---------- logging ----------
@@ -277,35 +276,42 @@ client.on('messageCreate', async message => {
 });
 
 // ---------- interactions ----------
-async function handleCheatersPage(interaction) {
-  const [, direction, rawPage] = interaction.customId.split(':');
-  const current = Number(rawPage);
-  if (!Number.isInteger(current) || !interaction.guildId) return;
-
-  const command = client.commands.get('cheaters');
-  if (typeof command?.pageEmbed !== 'function') return;
-
-  const next = direction === 'next' ? current + 1 : current - 1;
-  const records = readRecords().filter(r => r.guildId === interaction.guildId).reverse();
-  return interaction.update({ ...command.pageEmbed(records, next), allowedMentions: { parse: [] } });
+function auditCommand(interaction, startedAt, ok) {
+  console.log(JSON.stringify({
+    time: new Date().toISOString(),
+    level: ok ? "info" : "warn",
+    scope: "command",
+    command: interaction.commandName,
+    actorId: interaction.user.id,
+    guildId: interaction.guildId,
+    ms: Date.now() - startedAt,
+    ok,
+  }));
 }
 
-client.on('interactionCreate', async interaction => {
+client.on("interactionCreate", async interaction => {
   try {
     if (interaction.isChatInputCommand()) {
       const command = client.commands.get(interaction.commandName);
-      if (!command) return await interaction.reply({ content: 'That command is not available.', ephemeral: true });
-      return await command.execute(interaction);
+      if (!command) return await interaction.reply({ content: "That command is not available.", ephemeral: true });
+      const startedAt = Date.now();
+      let ok = true;
+      try {
+        return await command.execute(interaction);
+      } catch (error) {
+        ok = false;
+        throw error;
+      } finally {
+        auditCommand(interaction, startedAt, ok);
+      }
     }
 
-    if (interaction.isButton() && interaction.customId.startsWith('cheaters:')) {
-      return await handleCheatersPage(interaction);
-    }
-
-    if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId.startsWith('altchecker:')) {
-      const command = client.commands.get('altchecker');
-      if (typeof command?.handleComponent !== 'function') return;
-      return await command.handleComponent(interaction);
+    if (interaction.isButton() || interaction.isModalSubmit()) {
+      // Each command declares the customId prefixes it owns via componentPrefixes.
+      const prefix = interaction.customId.split(":")[0];
+      const owner = [...client.commands.values()].find(c => c.componentPrefixes?.includes(prefix));
+      if (typeof owner?.handleComponent === "function") return await owner.handleComponent(interaction);
+      return;
     }
   } catch (error) {
     log('error', 'Interaction failed.', error);
